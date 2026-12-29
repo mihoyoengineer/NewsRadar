@@ -1,0 +1,10 @@
+# 界面依赖：PySide6-Essentials 已包含 QtCore / QtGui / QtWidgets（约 85 MB）
+# 也可替换为完整版 PySide6>=6.7
+PySide6-Essentials>=6.7
+
+# 可选：视频工坊的 Edge 在线配音（不装也可以，会自动回退到本地模型 / Windows 本地语音或静音字幕）
+edge-tts>=7.0
+
+# 可选：视频工坊的本地神经语音推理库（v0.5；不装也能生成视频，设置页会提示未安装）
+# 装上后可在「设置 → 视频工坊 → 本地神经语音模型」里按需下载 Piper 小雅 / Kokoro 模型离线合成
+sherpa-onnx>=1.12

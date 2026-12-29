@@ -1,0 +1,119 @@
+name: Build Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Install FFmpeg (static essentials build)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg-release-essentials.zip"
+          curl.exe -L --retry 3 --max-time 900 -o $zip "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          if ($LASTEXITCODE -ne 0) { throw "下载 FFmpeg 失败" }
+          $dest = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+          $ff = Get-ChildItem -LiteralPath $dest -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ff) { throw "FFmpeg 压缩包中未找到 ffmpeg.exe" }
+          "FFMPEG_PATH=$($ff.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $ff.FullName -version | Select-Object -First 1
+
+      - name: Install Inno Setup 6.7.4
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+          curl.exe -L --retry 3 --max-time 600 -o $installer "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe"
+          if ($LASTEXITCODE -ne 0) { throw "下载 Inno Setup 失败" }
+          Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "安装后未找到 ISCC.exe" }
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $iscc /? 2>&1 | Select-Object -First 1
+
+      - name: Check app version and tag
+        shell: pwsh
+        run: |
+          $initText = Get-Content -LiteralPath "news_radar\__init__.py" -Raw -Encoding UTF8
+          if ($initText -notmatch '__version__\s*=\s*["'']([^"'']+)["'']') { throw "无法读取版本号" }
+          $version = $Matches[1]
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$version") {
+            throw "标签 ${{ github.ref_name }} 与代码版本 v$version 不一致"
+          }
+          Write-Host "Version: $version"
+
+      - name: Run unit tests
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -v
+
+      - name: Build installer and portable zip
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools\build_windows.ps1 `
+            -FfmpegPath "$env:FFMPEG_PATH" `
+            -IsccPath "$env:ISCC_PATH" `
+            -SkipTests `
+            -SkipGuiSmoke
+          if ($LASTEXITCODE -ne 0) { throw "打包失败" }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NewsRadar-${{ github.ref_name }}-windows-x64
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "$env:APP_VERSION"
+          $tag = "${{ github.ref_name }}"
+          $notes = "docs/releases/v$version.md"
+          if (-not (Test-Path -LiteralPath $notes)) { throw "缺少发布说明：$notes" }
+          $assets = @(Get-ChildItem -LiteralPath "dist\release" -File | ForEach-Object { $_.FullName })
+          if ($assets.Count -eq 0) { throw "dist\release 下未找到发布产物" }
+          & gh release create $tag @assets --title "热点雷达 NewsRadar v$version" --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { throw "创建 GitHub Release 失败" }
+          Write-Host "Release created: $tag"

@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.venv/
+venv/
+.pytest_cache/
+
+# 运行时数据（数据库、日志、缓存、语音模型、样例视频）
+data/
+reports/
+config/settings.json
+*.log
+
+# 本地构建产物（安装包由 GitHub Actions 或本地脚本生成，不提交到源码仓库）
+build/
+dist/
+build_*.log
+
+# 编辑器 / 系统临时文件
+docs/_shots/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,5 @@
+# 本地构建 Windows 分发版所需的额外依赖（运行时依赖见 requirements.txt）
+-r requirements.txt
+pyinstaller>=6.10
+# 仅重新生成应用图标（tools/make_icon.py）时需要：
+pillow>=10.0
