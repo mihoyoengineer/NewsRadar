@@ -54,7 +54,9 @@ def project_root() -> Path:
     if home:
         return Path(home).expanduser().resolve()
     if is_portable():
-        return Path(sys.executable).resolve().parent
+        # 保留 sys.executable 的原始路径形态（不展开 Windows 8.3 短名或符号链接），
+        # 便携模式的数据应落在用户实际启动的 exe 同目录。
+        return Path(sys.executable).absolute().parent
     local = os.environ.get("LOCALAPPDATA", "").strip()
     base = Path(local) if local else Path.home() / "AppData" / "Local"
     return base / "NewsRadar"
