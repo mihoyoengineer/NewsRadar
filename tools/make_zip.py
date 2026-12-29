@@ -8,7 +8,17 @@ import zipfile
 from pathlib import Path
 
 
+def _force_utf8_console() -> None:
+    """Windows / CI 的默认控制台可能是 cp1252 等编码，中文进度输出不能因此失败。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 def main() -> int:
+    _force_utf8_console()
     if len(sys.argv) != 4:
         print("用法: make_zip.py <stage_parent> <stage_name> <output.zip>")
         return 2
