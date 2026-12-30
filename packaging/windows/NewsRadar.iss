@@ -1,11 +1,11 @@
 ; 热点雷达 NewsRadar - Inno Setup 安装脚本
-; 编译：ISCC.exe /DAppVersion=0.6.0 packaging\windows\NewsRadar.iss
+; 编译：ISCC.exe /DAppVersion=0.7.0 packaging\windows\NewsRadar.iss
 ; 输出：dist\release\NewsRadar-Setup-<版本>-win64.exe
 
 #define MyAppName "热点雷达 NewsRadar"
 #define MyAppExeName "NewsRadar.exe"
 #ifndef AppVersion
-  #define AppVersion "0.6.0"
+  #define AppVersion "0.7.0"
 #endif
 
 [Setup]

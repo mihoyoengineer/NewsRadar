@@ -1,4 +1,4 @@
-"""日报中心：今日日报 / 三日报的生成、预览与导出（Markdown / HTML）。"""
+"""日报中心：今日日报 / 三日报 / 关注简报的生成、预览与导出（Markdown / HTML）。"""
 from __future__ import annotations
 
 import time
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..reporting import build_report, export_report, render_html
+from ..reporting import KIND_LABELS, REPORT_KINDS, build_report, export_report, render_html
 from .theme import COLORS
 from .widgets import PillButton
 
@@ -44,7 +44,7 @@ class ReportView(QWidget):
         title_box.setSpacing(2)
         title = QLabel("日报中心")
         title.setStyleSheet(f"color: {COLORS['text']}; font-size: 21px; font-weight: 800;")
-        subtitle = QLabel("汇总当天 / 近三天的全平台事件，自动生成结构化日报，可导出为 Markdown 或 HTML")
+        subtitle = QLabel("汇总当天 / 近三天的全平台事件，或按你的关注规则生成专属关注简报，可导出为 Markdown 或 HTML")
         subtitle.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px;")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -54,8 +54,8 @@ class ReportView(QWidget):
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._kind_buttons: dict[str, PillButton] = {}
-        for kind, label in (("daily", "今日日报"), ("three_day", "三日报")):
-            btn = PillButton(label)
+        for kind in ("daily", "three_day", "watch"):
+            btn = PillButton(KIND_LABELS[kind])
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.clicked.connect(lambda _checked=False, k=kind: self.set_kind(k))
             self._group.addButton(btn)
@@ -112,18 +112,21 @@ class ReportView(QWidget):
         root.addWidget(self._browser, 1)
 
     # ------------------------------------------------------------------ 逻辑
-    def set_kind(self, kind: str) -> None:
-        if kind not in ("daily", "three_day"):
+    def set_kind(self, kind: str, reload: bool = True) -> None:
+        if kind not in REPORT_KINDS:
             return
         self._kind = kind
         self._kind_buttons[kind].setChecked(True)
         self._video_btn.setEnabled(kind == "daily")
-        self._video_btn.setToolTip(
-            "把今日日报精选事件生成带配音、字幕与卡片画面的短视频（本地导出）" if kind == "daily"
-            else "视频工坊目前针对“今日日报”；请切换到今日日报后生成"
-        )
+        if kind == "daily":
+            self._video_btn.setToolTip("把今日日报精选事件生成带配音、字幕与卡片画面的短视频（本地导出）")
+        elif kind == "three_day":
+            self._video_btn.setToolTip("视频工坊目前针对“今日日报”；请切换到今日日报后生成")
+        else:
+            self._video_btn.setToolTip("关注简报聚焦个人关注规则，暂不生成视频；可导出 Markdown / HTML 保存或分享")
         self._status_label.setText("")
-        self.reload()
+        if reload:
+            self.reload()
 
     def reload(self) -> None:
         """按当前类型重新生成报告并刷新预览。"""
@@ -132,9 +135,14 @@ class ReportView(QWidget):
         self._browser.setHtml(render_html(self.report, standalone=False))
         self._browser.verticalScrollBar().setValue(0)
         gen = datetime.fromtimestamp(self.report.generated_at).strftime("%Y-%m-%d %H:%M:%S")
+        if self._kind == "watch":
+            stats_text = (f"命中事件 {self.report.event_count} 个 · 关联报道 {self.report.item_count} 条 · "
+                          f"平台 {self.report.platform_total} 个")
+        else:
+            stats_text = (f"事件 {self.report.event_count} 个 · 条目 {self.report.item_count} 条 · "
+                          f"平台 {self.report.platform_total} 个")
         self._info_label.setText(
-            f"统计窗口：{self.report.period_label} ｜ 生成时间：{gen} ｜ "
-            f"事件 {self.report.event_count} 个 · 条目 {self.report.item_count} 条 · 平台 {self.report.platform_total} 个"
+            f"统计窗口：{self.report.period_label} ｜ 生成时间：{gen} ｜ {stats_text}"
         )
         self._status_label.setText("")
 

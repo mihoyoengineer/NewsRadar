@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""命令行生成日报 / 三日报（不启动界面）。
+"""命令行生成日报 / 三日报 / 关注简报（不启动界面）。
 
 用法（在项目根目录执行）：
     python tools/cli_report.py                       # 生成今日日报 + 三日报（Markdown + HTML）
     python tools/cli_report.py --kind daily          # 只生成今日日报
     python tools/cli_report.py --kind three_day --format md
+    python tools/cli_report.py --kind watch --format both   # 按关注规则生成「关注简报」
     python tools/cli_report.py --out reports --no-save   # 只在终端打印统计，不写文件
 """
 from __future__ import annotations
@@ -23,8 +24,8 @@ from news_radar.reporting import build_report, export_report, render_markdown  #
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="热点雷达 · 日报 / 三日报命令行生成工具")
-    parser.add_argument("--kind", choices=["daily", "three_day", "both"], default="both")
+    parser = argparse.ArgumentParser(description="热点雷达 · 日报 / 三日报 / 关注简报命令行生成工具")
+    parser.add_argument("--kind", choices=["daily", "three_day", "watch", "both"], default="both")
     parser.add_argument("--format", choices=["md", "html", "both"], default="both")
     parser.add_argument("--out", default="", help="输出目录（默认 reports/）")
     parser.add_argument("--print", dest="do_print", action="store_true", help="在终端打印 Markdown 正文")

@@ -527,6 +527,10 @@ class TrackingService:
         )
         return alert
 
+    def event_matches_watch(self, watch: dict, ev: NewsEvent) -> bool:
+        """公开规则匹配：供关注简报、命中事件列表等展示查询复用同一套判定。"""
+        return self._matches_watch(watch, ev)
+
     def _matches_watch(self, watch: dict, ev: NewsEvent) -> bool:
         kind = watch.get("kind")
         value = str(watch.get("value") or "")

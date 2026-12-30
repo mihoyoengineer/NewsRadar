@@ -77,7 +77,22 @@ def seed_demo_tracking(ctx) -> None:
     tid = tracker.track_id_for_event(top)
     if tid:
         tracker.add_event_watch(tid, top.title, now=now - 3500)
-    kw = next((str(t) for t in (top.hot_terms or []) if len(str(t)) >= 2), "")
+    # 截图用关键词：优先挑一个具体、命中数量适中的热词，避免“发布”这种泛词刷屏
+    kw = ""
+    preferred = ("人工智能", "春晚", "降息", "大模型", "学生", "AI", "科技", "经济", "关税", "教育部")
+    corpus = []
+    for ev in events[:120]:
+        parts = [ev.title or "", ev.summary or "", " ".join(str(t) for t in (ev.hot_terms or []))]
+        parts.extend((m.title or "") + " " + (m.summary or "") for m in ev.members)
+        corpus.append(" ".join(parts).lower())
+    for cand in preferred:
+        q = cand.lower()
+        hits = sum(1 for text in corpus if q in text)
+        if 1 <= hits <= 40:
+            kw = cand
+            break
+    if not kw:
+        kw = next((str(t) for t in (top.hot_terms or []) if len(str(t)) >= 2), "")
     if kw:
         tracker.add_watch("keyword", kw, kw, now=now - 3500)
     tracker.add_watch("category", top.category, top.category, now=now - 3500)
@@ -153,6 +168,11 @@ def main() -> int:
     pump(app, 350)
     save(win, out / "screenshot_report_3day.png")
 
+    # 5b) 关注简报（按关注规则汇总近 24 小时命中）
+    win._report_view.set_kind("watch")
+    pump(app, 350)
+    save(win, out / "screenshot_report_watch.png")
+
     # 6) 事件追踪台（截图保留未读提醒，不调用 mark_read）
     win._stack.setCurrentIndex(3)
     for i, key in enumerate(win._nav_buttons):
@@ -161,6 +181,19 @@ def main() -> int:
     win._update_nav_badges()
     pump(app, 350)
     save(win, out / "screenshot_track.png")
+
+    # 6b) 关键词关注命中事件列表（若有演示关注规则）
+    kw_watch = next((w for w in ctx.repo.list_watches() if w.get("kind") == "keyword"), None)
+    if kw_watch is not None:
+        from news_radar.ui.tracking_view import RuleMatchesDialog
+
+        hits = win._tracking_view._rule_hits(kw_watch)
+        if hits:
+            mdlg = RuleMatchesDialog(kw_watch, hits, win)
+            mdlg.show()
+            pump(app, 300)
+            save(mdlg, out / "screenshot_rule_matches.png")
+            mdlg.close()
 
     # 7) 订阅源页
     win._switch_page(4)

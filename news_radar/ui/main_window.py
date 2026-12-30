@@ -130,6 +130,7 @@ class MainWindow(QMainWindow):
         self._report_view = ReportView(self.ctx)
         self._tracking_view = TrackingView(self.ctx)
         self._tracking_view.event_clicked.connect(self._open_detail)
+        self._tracking_view.digest_requested.connect(self._open_watch_digest)
         self._sources_page = SourcesPage(self.ctx)
         self._sources_page.sources_changed.connect(self._on_sources_changed)
         self._sources_page.add_url_requested.connect(lambda: self._open_add_source(0))
@@ -646,6 +647,11 @@ class MainWindow(QMainWindow):
         self._shown += self._page_size
         self._rebuild_cards()
         self._scroll.verticalScrollBar().setValue(self._scroll.verticalScrollBar().value())
+
+    def _open_watch_digest(self) -> None:
+        """从追踪页跳到日报中心并打开「关注简报」。"""
+        self._report_view.set_kind("watch", reload=False)
+        self._switch_page(PAGE_REPORT)
 
     # ================================================================== 交互事件
     def _switch_page(self, index: int) -> None:

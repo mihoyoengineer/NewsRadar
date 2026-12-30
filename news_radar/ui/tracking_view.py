@@ -10,6 +10,7 @@ import time
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -35,8 +36,110 @@ KIND_STYLES = {
 }
 
 
+class RuleMatchesDialog(QDialog):
+    """关键词 / 板块关注规则的命中事件列表；点击某条事件打开详情。"""
+
+    def __init__(self, watch: dict, hits: list[dict], parent=None):
+        super().__init__(parent)
+        self.selected_key = ""
+        label = str(watch.get("label") or watch.get("value") or "")
+        kind = str(watch.get("kind") or "keyword")
+        self.setWindowTitle(f"关注命中 · {label}")
+        self.resize(780, 600)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 14)
+        root.setSpacing(8)
+
+        title = QLabel(f"{KIND_LABELS.get(kind, kind)}关注「{label}」的命中事件")
+        title.setStyleSheet(f"color: {COLORS['text']}; font-size: 17px; font-weight: 800;")
+        root.addWidget(title)
+        sub = QLabel(f"近 72 小时展示窗口内共 {len(hits)} 个关联事件；点击任意事件可查看详情、时间线与原文。")
+        sub.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px;")
+        root.addWidget(sub)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(0, 4, 0, 4)
+        v.setSpacing(6)
+
+        if not hits:
+            empty = QLabel("这个关注规则在展示窗口内还没有命中事件。下一轮抓取后若有匹配报道会出现在这里。")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px;")
+            v.addWidget(empty)
+        for hit in hits:
+            ev = hit.get("event")
+            row = ClickableFrame()
+            row.setObjectName("RankRow")
+            row.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+            if ev is not None:
+                row.setCursor(Qt.CursorShape.PointingHandCursor)
+                row.clicked.connect(lambda key=ev.key: self._choose(key))
+            h = QHBoxLayout(row)
+            h.setContentsMargins(10, 7, 10, 7)
+            h.setSpacing(8)
+
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            raw_title = str(hit.get("title") or "")
+            t = QLabel()
+            t.setTextFormat(Qt.TextFormat.PlainText)
+            t.setToolTip(raw_title)
+            t.setText(t.fontMetrics().elidedText(raw_title, Qt.TextElideMode.ElideRight, 500))
+            t.setStyleSheet("color: #E2E8F3; font-size: 13px; font-weight: 600; background: transparent;")
+            col.addWidget(t)
+            score = float(hit.get("score") or 0.0)
+            meta_bits = [f"综合热度 {score:.1f}"]
+            if hit.get("platform_count"):
+                meta_bits.append(f"{int(hit.get('platform_count'))} 个平台")
+            if hit.get("category"):
+                meta_bits.append(str(hit.get("category")))
+            if hit.get("level_label"):
+                meta_bits.append(str(hit.get("level_label")))
+            if hit.get("last_rank"):
+                meta_bits.append(f"最高第 {int(hit.get('last_rank'))} 位")
+            if hit.get("first_matched_at"):
+                meta_bits.append(f"首次命中 {format_relative(hit.get('first_matched_at'), time.time())}")
+            meta = QLabel(" · ".join(meta_bits))
+            meta.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 11px; background: transparent;")
+            col.addWidget(meta)
+            h.addLayout(col, 1)
+
+            is_current = ev is not None
+            h.addWidget(make_chip(
+                "当前窗口" if is_current else "历史命中",
+                "#9CC8FF" if is_current else "#9AA7BE",
+                "#17294A" if is_current else "#202838",
+                border="#2B4B7A" if is_current else "#2E3A52",
+                size=10, weight=700, padding="1px 7px", radius=6,
+            ))
+            v.addWidget(row)
+        v.addStretch(1)
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch(1)
+        close_btn = QPushButton("关闭")
+        close_btn.setObjectName("GhostButton")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self.reject)
+        close_row.addWidget(close_btn)
+        root.addLayout(close_row)
+
+    def _choose(self, key: str) -> None:
+        self.selected_key = key
+        self.accept()
+
+
 class TrackingView(QWidget):
     event_clicked = Signal(str)
+    digest_requested = Signal()
 
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
@@ -156,6 +259,15 @@ class TrackingView(QWidget):
         ]
         for text, fg, bg, border in chips:
             top.addWidget(make_chip(text, fg, bg, border=border, size=11, weight=700, padding="3px 10px", radius=8))
+        digest_btn = QPushButton("生成关注简报 →")
+        digest_btn.setObjectName("GhostButton")
+        digest_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        digest_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        digest_btn.setFixedHeight(28)
+        digest_btn.setStyleSheet("padding: 0px 10px; font-size: 12px;")
+        digest_btn.setToolTip("按当前关注规则汇总近 24 小时的专属关注简报，可在日报中心预览并导出 Markdown / HTML")
+        digest_btn.clicked.connect(self.digest_requested.emit)
+        top.addWidget(digest_btn)
         v.addLayout(top)
 
         note = QLabel(
@@ -224,7 +336,7 @@ class TrackingView(QWidget):
         title = QLabel("我的关注")
         title.setStyleSheet("color: #E8C27A; font-size: 14px; font-weight: 800; background: transparent;")
         head.addWidget(title)
-        note = QLabel(f"{len(watches)} 条规则 · 事件关注请在事件详情左下角点击「☆ 关注事件」")
+        note = QLabel(f"{len(watches)} 条规则 · 事件关注请在事件详情左下角点击「☆ 关注事件」· 关键词/板块可点「查看命中」")
         note.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 11px; background: transparent;")
         head.addWidget(note)
         head.addStretch(1)
@@ -260,7 +372,8 @@ class TrackingView(QWidget):
             lab.setStyleSheet("color: #E2E8F3; font-size: 13px; font-weight: 600; background: transparent;")
             h.addWidget(lab)
 
-            info = QLabel(self._watch_sub_info(watch))
+            rule_hits = self._rule_hits(watch) if kind in ("keyword", "category") else []
+            info = QLabel(self._watch_sub_info(watch, rule_hits))
             info.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 11px; background: transparent;")
             info.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             h.addWidget(info, 1)
@@ -276,6 +389,14 @@ class TrackingView(QWidget):
                 if ev is not None:
                     view_btn.clicked.connect(lambda _checked=False, key=ev.key: self.event_clicked.emit(key))
                 h.addWidget(view_btn)
+            elif rule_hits:
+                hit_btn = QPushButton(f"查看命中 {len(rule_hits)}")
+                hit_btn.setObjectName("LinkButton")
+                hit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                hit_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                hit_btn.setFixedHeight(24)
+                hit_btn.clicked.connect(lambda _checked=False, w=watch: self._show_matches(w))
+                h.addWidget(hit_btn)
 
             remove_btn = QPushButton("取消关注")
             remove_btn.setObjectName("GhostButton")
@@ -288,9 +409,8 @@ class TrackingView(QWidget):
             v.addWidget(frame)
         return panel
 
-    def _watch_sub_info(self, watch: dict) -> str:
+    def _watch_sub_info(self, watch: dict, rule_hits: list[dict] | None = None) -> str:
         kind = watch.get("kind")
-        wid = int(watch["id"])
         if kind == "event":
             ev = self._event_for_track(str(watch.get("value") or ""))
             if ev is not None:
@@ -303,11 +423,108 @@ class TrackingView(QWidget):
             if track:
                 return f"当前窗口内暂无新报道 · 历史最高 {float(track.get('peak_score') or 0):.1f}"
             return "当前窗口内暂无新报道"
-        matches = self.ctx.repo.list_watch_matches(wid)
-        if not matches:
+        hits = self._rule_hits(watch) if rule_hits is None else rule_hits
+        if not hits:
             return "尚未命中事件"
-        top = max(matches, key=lambda m: float(m.get("last_score") or 0.0))
-        return f"已命中 {len(matches)} 个事件 · 最高热度 {float(top.get('last_score') or 0):.1f}"
+        top_score = max(float(h.get("score") or 0.0) for h in hits)
+        return f"已命中 {len(hits)} 个事件 · 最高热度 {top_score:.1f}"
+
+    def _rule_hits(self, watch: dict) -> list[dict]:
+        """汇总关键词/板块规则在当前展示窗口与历史命中记录中的关联事件。"""
+        kind = str(watch.get("kind") or "")
+        if kind not in ("keyword", "category"):
+            return []
+        tracker = getattr(self.ctx, "tracking", None)
+        hits: list[dict] = []
+        seen_keys: set[str] = set()
+        event_by_key = {ev.key: ev for ev in self._events}
+        current: list = []
+        if tracker is not None:
+            for ev in self._events:
+                try:
+                    if tracker.event_matches_watch(watch, ev):
+                        current.append(ev)
+                except Exception:  # noqa: BLE001
+                    continue
+        current.sort(key=lambda e: (float(e.score or 0.0), float(e.activity_at or 0.0)), reverse=True)
+        for ev in current:
+            seen_keys.add(ev.key)
+            hits.append({
+                "event": ev,
+                "key": ev.key,
+                "title": ev.title,
+                "score": float(ev.score or 0.0),
+                "platform_count": int(ev.platform_count or 0),
+                "category": ev.category,
+                "level_label": ev.level_enum.label,
+                "first_matched_at": 0.0,
+                "last_rank": 0,
+            })
+        tracker_by_key = {}
+        if tracker is not None:
+            try:
+                tracker_by_key = tracker.resolve_track_ids(self._events)
+            except Exception:  # noqa: BLE001
+                tracker_by_key = {}
+        event_by_track = {}
+        for key, tid in tracker_by_key.items():
+            ev = event_by_key.get(key)
+            if ev is not None and tid not in event_by_track:
+                event_by_track[tid] = ev
+        try:
+            matches = self.ctx.repo.list_watch_matches(int(watch["id"]))
+        except Exception:  # noqa: BLE001
+            matches = []
+        for match in matches:
+            tid = str(match.get("track_id") or "")
+            ev = self._event_for_track(tid) or event_by_track.get(tid)
+            if ev is not None:
+                if ev.key in seen_keys:
+                    # 当前窗口已出现：补充首次命中时间与历史最高排名
+                    for hit in hits:
+                        if hit["key"] == ev.key:
+                            hit["first_matched_at"] = float(match.get("first_matched_at") or 0.0)
+                            hit["last_rank"] = int(match.get("last_rank") or 0)
+                            break
+                    continue
+                seen_keys.add(ev.key)
+                hits.append({
+                    "event": ev,
+                    "key": ev.key,
+                    "title": ev.title,
+                    "score": float(ev.score or 0.0),
+                    "platform_count": int(ev.platform_count or 0),
+                    "category": ev.category,
+                    "level_label": ev.level_enum.label,
+                    "first_matched_at": float(match.get("first_matched_at") or 0.0),
+                    "last_rank": int(match.get("last_rank") or 0),
+                })
+            else:
+                track = self.repo_track(tid) or {}
+                title = str(track.get("title") or "（已过期事件）")
+                if not title or title in seen_keys:
+                    continue
+                seen_keys.add(title)
+                hits.append({
+                    "event": None,
+                    "key": "",
+                    "title": title,
+                    "score": float(match.get("last_score") or track.get("peak_score") or 0.0),
+                    "platform_count": int(track.get("platform_count") or 0),
+                    "category": str(track.get("category") or ""),
+                    "level_label": "",
+                    "first_matched_at": float(match.get("first_matched_at") or 0.0),
+                    "last_rank": int(match.get("last_rank") or 0),
+                })
+        hits.sort(key=lambda h: float(h.get("score") or 0.0), reverse=True)
+        return hits
+
+    def _show_matches(self, watch: dict) -> None:
+        hits = self._rule_hits(watch)
+        dlg = RuleMatchesDialog(watch, hits, self)
+        dlg.exec()
+        if dlg.selected_key:
+            self.event_clicked.emit(dlg.selected_key)
 
     def repo_track(self, track_id: str) -> dict | None:
         try:
