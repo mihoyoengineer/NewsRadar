@@ -46,6 +46,8 @@ class FrontPageView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._events: list[NewsEvent] = []
+        self._trend_map: dict[str, dict] = {}
+        self._new_keys: set[str] = set()
         self._build_skeleton()
 
     # ------------------------------------------------------------------ 骨架
@@ -85,8 +87,11 @@ class FrontPageView(QWidget):
         self._col.insertWidget(self._col.count() - 1, widget)
 
     # ------------------------------------------------------------------ 数据
-    def set_events(self, events: list[NewsEvent]) -> None:
+    def set_events(self, events: list[NewsEvent], trend_map: dict[str, dict] | None = None,
+                   new_keys: list[str] | set[str] | None = None) -> None:
         self._events = list(events)
+        self._trend_map = dict(trend_map or {})
+        self._new_keys = set(new_keys or [])
         self.setUpdatesEnabled(False)
         try:
             clear_layout(self._col, keep_last=1)
@@ -95,6 +100,7 @@ class FrontPageView(QWidget):
             else:
                 self._add(self._build_masthead())
                 self._add(self._build_hero_row())
+                self._add(self._build_momentum_strip())
                 briefs = self._build_brief_grid()
                 if briefs is not None:
                     self._add(briefs)
@@ -110,6 +116,11 @@ class FrontPageView(QWidget):
         platforms = {p for ev in self._events for p in ev.platforms}
         breaking = sum(1 for ev in self._events if ev.level >= int(HighlightLevel.BREAKING))
         hot = sum(1 for ev in self._events if ev.level == int(HighlightLevel.HOT))
+        rising = sum(
+            1 for ev in self._events
+            if (self._trend_map.get(ev.key) or {}).get("state") in ("rising", "surge")
+        )
+        new_count = len(self._new_keys & {ev.key for ev in self._events})
 
         m = QFrame()
         m.setObjectName("Masthead")
@@ -134,6 +145,8 @@ class FrontPageView(QWidget):
         sub2 = QLabel(
             f"{date_label}  ·  本期共 {len(self._events)} 个事件 · 覆盖 {len(platforms)} 个平台 · "
             f"更新 {now:%H:%M}"
+            + (f"  ·  升温 {rising}" if rising else "")
+            + (f"  ·  新晋 {new_count}" if new_count else "")
         )
         sub2.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 12px; background: transparent;")
         sub_box.addWidget(sub1)
@@ -205,6 +218,18 @@ class FrontPageView(QWidget):
             ))
         cat = category_style(ev.category)
         top.addWidget(make_chip(ev.category, cat["fg"], cat["bg"], weight=600, padding="2px 8px"))
+        trend = self._trend_map.get(ev.key) or {}
+        if trend.get("state") in ("rising", "surge"):
+            trend_text = str(trend.get("label") or "正在升温")
+            top.addWidget(make_chip(
+                f"↑ {trend_text}", "#FFE0B8", "#4A2414", border="#8A4A24",
+                size=11, weight=700, padding="2px 9px", radius=8,
+            ))
+        if ev.key in self._new_keys:
+            top.addWidget(make_chip(
+                "新晋上榜", "#1B1608", "#E8C27A", border="#F3D69A",
+                size=11, weight=800, padding="2px 9px", radius=8,
+            ))
         if ev.platform_count >= 2:
             top.addWidget(make_chip(
                 f"{ev.platform_count} 平台火爆", "#FFD08A", "#4A2D10", border="#8A5A20",
@@ -337,7 +362,13 @@ class FrontPageView(QWidget):
             t.setTextFormat(Qt.TextFormat.PlainText)
             t.setStyleSheet("color: #E2E8F3; font-size: 13px; font-weight: 600; background: transparent;")
             col.addWidget(t)
-            sub = QLabel(f"{ev.platform_count} 平台 · {ev.category}")
+            sub_bits = [f"{ev.platform_count} 平台 · {ev.category}"]
+            trend = self._trend_map.get(ev.key) or {}
+            if trend.get("state") in ("rising", "surge"):
+                sub_bits.append("↑ " + ("快速升温" if trend.get("state") == "surge" else "升温"))
+            if ev.key in self._new_keys:
+                sub_bits.append("新晋上榜")
+            sub = QLabel(" · ".join(sub_bits))
             sub.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 11px; background: transparent;")
             col.addWidget(sub)
             h.addLayout(col, 1)
@@ -348,6 +379,100 @@ class FrontPageView(QWidget):
             h.addWidget(sc)
             v.addWidget(row)
         v.addStretch(1)
+        return panel
+
+    # ------------------------------------------------------------------ 热点动向
+    def _build_momentum_strip(self) -> QWidget:
+        """头版“正在升温 / 新晋上榜”双栏动态条。"""
+        rising = [
+            ev for ev in self._events
+            if (self._trend_map.get(ev.key) or {}).get("state") in ("rising", "surge")
+        ][:3]
+        new_events = [ev for ev in self._events if ev.key in self._new_keys][:3]
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(14)
+        lay.addWidget(self._build_momentum_panel(
+            "正在升温", "对比近 2 小时热度变化", rising, mode="rising",
+            empty_text="暂未发现明显升温事件；积累两轮以上快照后自动识别。",
+        ), 1)
+        lay.addWidget(self._build_momentum_panel(
+            "新晋上榜", "新进入综合榜 TOP 10", new_events, mode="new",
+            empty_text="暂无新晋事件；下一轮刷新后若冲进 TOP 10 会出现在这里。",
+        ), 1)
+        return row
+
+    def _build_momentum_panel(self, title_text: str, hint_text: str, events: list[NewsEvent],
+                              mode: str, empty_text: str) -> QWidget:
+        panel = QFrame()
+        panel.setObjectName("FrontPanel")
+        v = QVBoxLayout(panel)
+        v.setContentsMargins(16, 11, 16, 12)
+        v.setSpacing(5)
+
+        head = QHBoxLayout()
+        head.setSpacing(7)
+        accent = "#FF9A3C" if mode == "rising" else GOLD
+        bar = QFrame()
+        bar.setFixedSize(4, 15)
+        bar.setStyleSheet(f"background-color: {accent}; border-radius: 2px;")
+        head.addWidget(bar)
+        title = QLabel(title_text)
+        title.setStyleSheet(f"color: {accent}; font-size: 14px; font-weight: 800; background: transparent;")
+        head.addWidget(title)
+        hint = QLabel(hint_text)
+        hint.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 11px; background: transparent;")
+        head.addWidget(hint)
+        head.addStretch(1)
+        v.addLayout(head)
+
+        if not events:
+            empty = QLabel(empty_text)
+            empty.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px; padding: 4px 0 2px 0; background: transparent;")
+            v.addWidget(empty)
+            return panel
+
+        for ev in events:
+            row = ClickableFrame()
+            row.setObjectName("RankRow")
+            row.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+            row.clicked.connect(lambda key=ev.key: self.event_clicked.emit(key))
+            h = QHBoxLayout(row)
+            h.setContentsMargins(6, 4, 6, 4)
+            h.setSpacing(8)
+
+            mark = QLabel("↑" if mode == "rising" else "新")
+            mark.setFixedWidth(16)
+            mark.setStyleSheet(
+                f"color: {'#FF9A3C' if mode == 'rising' else GOLD}; font-size: 13px; font-weight: 800; background: transparent;"
+            )
+            h.addWidget(mark)
+
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            fm = row.fontMetrics()
+            short_title = fm.elidedText(ev.title, Qt.TextElideMode.ElideRight, 310)
+            t = QLabel(short_title)
+            t.setTextFormat(Qt.TextFormat.PlainText)
+            t.setStyleSheet("color: #E2E8F3; font-size: 12px; font-weight: 600; background: transparent;")
+            col.addWidget(t)
+            sub_bits = [f"{ev.score:.1f} 分", f"{ev.platform_count} 平台", ev.category]
+            sub = QLabel(" · ".join(sub_bits))
+            sub.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 11px; background: transparent;")
+            col.addWidget(sub)
+            h.addLayout(col, 1)
+
+            trend = self._trend_map.get(ev.key) or {}
+            if mode == "rising" and trend:
+                badge = QLabel(str(trend.get("label") or "升温"))
+                badge.setStyleSheet("color: #FFB25C; font-size: 11px; font-weight: 700; background: transparent;")
+                h.addWidget(badge)
+            elif mode == "new":
+                badge = QLabel("新晋")
+                badge.setStyleSheet(f"color: {GOLD}; font-size: 11px; font-weight: 700; background: transparent;")
+                h.addWidget(badge)
+            v.addWidget(row)
         return panel
 
     # ------------------------------------------------------------------ 要闻精选
@@ -422,6 +547,16 @@ class FrontPageView(QWidget):
                                       size=10, weight=700, padding="1px 7px", radius=7))
         cat = category_style(ev.category)
         chips.addWidget(make_chip(ev.category, cat["fg"], cat["bg"], size=10, weight=600, padding="1px 7px", radius=7))
+        trend = self._trend_map.get(ev.key) or {}
+        if trend.get("state") in ("rising", "surge"):
+            chips.addWidget(make_chip(
+                "↑ " + ("快升" if trend.get("state") == "surge" else "升温"),
+                "#FFE0B8", "#4A2414", border="#8A4A24", size=10, weight=700, padding="1px 6px", radius=7,
+            ))
+        if ev.key in self._new_keys:
+            chips.addWidget(make_chip(
+                "新晋上榜", "#1B1608", "#E8C27A", size=10, weight=800, padding="1px 6px", radius=7,
+            ))
         chips.addStretch(1)
         sc = QLabel(f"{ev.score:.1f}")
         sc.setStyleSheet(f"color: {st['score_fg']}; font-size: 14px; font-weight: 800; background: transparent;")

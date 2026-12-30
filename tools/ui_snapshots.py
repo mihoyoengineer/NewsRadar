@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import copy
+import os
 import sys
 import time
 from pathlib import Path
@@ -47,10 +49,53 @@ def save(widget, path: Path) -> None:
     print(f"saved {path} ({pixmap.width()}x{pixmap.height()})")
 
 
+def seed_demo_tracking(ctx) -> None:
+    """仅用于生成文档截图：在临时数据库上模拟两轮快照、关注与提醒。
+
+    需要先设置环境变量 NEWS_RADAR_DEMO_TRACKING=1；脚本默认不改动真实数据库。
+    """
+    from news_radar.processing.events import group_events
+
+    tracker = getattr(ctx, "tracking", None)
+    repo = ctx.repo
+    if tracker is None or repo.list_watches() or repo.list_alerts():
+        return
+    now = time.time()
+    window_s = float(ctx.settings.get("display_window_hours", 72)) * 3600.0
+    events = group_events(repo.fetch_display(now - window_s, limit=6000))
+    if not events:
+        return
+    # 第一轮（1 小时前）：把头部事件热度压低、平台数减少，制造“正在升温”的对比
+    earlier = copy.deepcopy(events)
+    for idx, ev in enumerate(earlier):
+        ev.score = max(20.0, float(ev.score) - (12.0 if idx < 3 else 4.0))
+        if idx in (0, 1) and len(ev.platforms) >= 3:
+            ev.platforms = list(ev.platforms[:2])
+    tracker.snapshot_events(earlier, now=now - 3600)
+    # 关注：头条事件 + 热点关键词/板块
+    top = events[0]
+    tid = tracker.track_id_for_event(top)
+    if tid:
+        tracker.add_event_watch(tid, top.title, now=now - 3500)
+    kw = next((str(t) for t in (top.hot_terms or []) if len(str(t)) >= 2), "")
+    if kw:
+        tracker.add_watch("keyword", kw, kw, now=now - 3500)
+    tracker.add_watch("category", top.category, top.category, now=now - 3500)
+    if len(events) > 2:
+        second = events[2]
+        tid2 = tracker.track_id_for_event(second)
+        if tid2:
+            tracker.add_event_watch(tid2, second.title, now=now - 3500)
+    # 第二轮（现在）：触发提醒
+    tracker.snapshot_events(events, now=now)
+
+
 def main() -> int:
     setup_logging()
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs"
     ctx = AppContext()
+    if os.environ.get("NEWS_RADAR_DEMO_TRACKING", "").strip() == "1":
+        seed_demo_tracking(ctx)
     app = create_qapplication([sys.argv[0]])
     win = MainWindow(ctx, auto_fetch=False)
     win.show()
@@ -108,8 +153,17 @@ def main() -> int:
     pump(app, 350)
     save(win, out / "screenshot_report_3day.png")
 
-    # 6) 订阅源页
-    win._switch_page(3)
+    # 6) 事件追踪台（截图保留未读提醒，不调用 mark_read）
+    win._stack.setCurrentIndex(3)
+    for i, key in enumerate(win._nav_buttons):
+        win._nav_buttons[key].setChecked(i == 3)
+    win._tracking_view.reload(win._all_events, mark_read=False)
+    win._update_nav_badges()
+    pump(app, 350)
+    save(win, out / "screenshot_track.png")
+
+    # 7) 订阅源页
+    win._switch_page(4)
     pump(app, 300)
     save(win, out / "screenshot_sources.png")
 
@@ -136,6 +190,9 @@ def main() -> int:
     pump(app, 250)
     save(sdlg, out / "screenshot_settings_sources.png")
     sdlg.tabs.setCurrentIndex(2)
+    pump(app, 250)
+    save(sdlg, out / "screenshot_settings_tracking.png")
+    sdlg.tabs.setCurrentIndex(3)
     pump(app, 300)
     save(sdlg, out / "screenshot_settings_video.png")
     video_page = sdlg.tabs.currentWidget()

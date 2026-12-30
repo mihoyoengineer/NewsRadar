@@ -251,6 +251,7 @@ QListWidget::item:hover {{ background: #182133; }}
 QLabel#SectionTitle {{ color: #A9B5CC; font-weight: 600; }}
 QLabel#DialogTitle {{ font-size: 20px; font-weight: 700; color: {c['text']}; }}
 QFrame#Panel {{ background: #121824; border: 1px solid #1F2839; border-radius: 11px; }}
+QFrame#AlertBanner {{ background-color: #2A1D10; border-bottom: 1px solid #6E4A1F; }}
 QMessageBox {{ background-color: {c['bg']}; }}
 QMessageBox QLabel {{ color: {c['text']}; font-size: 13px; }}
 QMessageBox QPushButton {{ background: #1C2434; border: 1px solid #2E3A52; min-width: 70px; padding: 6px 14px; }}

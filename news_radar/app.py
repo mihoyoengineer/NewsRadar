@@ -135,8 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-fetch", action="store_true", help="启动时不自动抓取")
     parser.add_argument("--autoclose", type=float, default=0, help="运行指定秒数后自动退出（自测用）")
     parser.add_argument("--verbose", action="store_true", help="输出调试日志")
-    parser.add_argument("--page", default="front", choices=["front", "feed", "report", "sources"],
-                        help="启动后显示的页面：头版 / 资讯流 / 日报 / 订阅源（默认头版）")
+    parser.add_argument("--page", default="front", choices=["front", "feed", "report", "track", "sources"],
+                        help="启动后显示的页面：头版 / 资讯流 / 日报 / 追踪 / 订阅源（默认头版）")
     parser.add_argument("--self-test", default="", help="运行环境自检并写入 JSON 文件后退出（打包验证用）")
     args, qt_args = parser.parse_known_args(argv)
 
@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
 
     auto_fetch = not args.no_fetch
     win = MainWindow(ctx, auto_fetch=auto_fetch)
-    page_index = {"front": 0, "feed": 1, "report": 2, "sources": 3}.get(args.page, 0)
+    page_index = {"front": 0, "feed": 1, "report": 2, "track": 3, "sources": 4}.get(args.page, 0)
     if page_index:
         win._switch_page(page_index)
     win.show()

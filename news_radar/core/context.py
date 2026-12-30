@@ -14,6 +14,7 @@ from ..config import (
 from ..processing.classifier import NewsClassifier
 from ..processing.scorer import HotScorer
 from ..storage.repository import Repository
+from ..tracking import TrackingService
 from .pipeline import NewsPipeline
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ class AppContext:
         self.http = HttpClient()
         self.scorer = HotScorer.from_settings(self.settings, self.hot_words)
         self.pipeline = NewsPipeline(self)
+        self.tracking = TrackingService(self)
         log.info(
             "上下文初始化完成：%d 个新闻源，%d 个热词，数据库 %s",
             len(self.sources.sources), len(self.hot_words), self.repo.path,

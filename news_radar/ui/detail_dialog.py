@@ -1,6 +1,8 @@
 """事件详情弹窗：完整摘要、逐一列出所有报道平台、热度构成拆解、命中热词。"""
 from __future__ import annotations
 
+from datetime import datetime
+
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -17,9 +19,10 @@ from PySide6.QtWidgets import (
 
 from ..models import HighlightLevel, NewsEvent, format_count
 from ..processing.scorer import SIGNAL_KEYS, SIGNAL_LABELS
+from ..tracking import build_timeline
 from ..util import format_clock
 from .theme import COLORS, category_style, level_style
-from .widgets import MeterBar, make_chip
+from .widgets import MeterBar, Sparkline, make_chip
 
 SIGNAL_COLORS = {
     "recency": "#4D8DFF",
@@ -35,8 +38,11 @@ class DetailDialog(QDialog):
         super().__init__(parent)
         self.news_event = event
         self.ctx = ctx
+        self.watch_changed = False
+        self._track_id: str | None = None
+        self._watching = False
         self.setWindowTitle("事件详情 · 热点雷达")
-        self.resize(800, 720)
+        self.resize(840, 780)
         self.setModal(True)
         self._build()
 
@@ -110,6 +116,14 @@ class DetailDialog(QDialog):
             summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             summary.setStyleSheet("color: #BAC5D8; font-size: 14px; line-height: 150%;")
             lay.addWidget(summary)
+
+        # ---- 热度趋势（每次刷新自动记录的快照）
+        trend_widget = self._build_trend_section()
+        if trend_widget is not None:
+            lay.addWidget(trend_widget)
+
+        # ---- 事件时间线（首发 → 扩散 → 峰值 → 最新进展）
+        lay.addWidget(self._build_timeline_section())
 
         # ---- 全平台报道列表
         sec_plat = QHBoxLayout()
@@ -261,6 +275,15 @@ class DetailDialog(QDialog):
         # ---- 底部按钮
         buttons = QHBoxLayout()
         buttons.setContentsMargins(28, 10, 28, 16)
+        self._watch_btn = QPushButton()
+        self._watch_btn.setObjectName("GhostButton")
+        self._watch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._watch_btn.setToolTip(
+            "关注后，当该事件进入全站 TOP 10、跨平台扩散或热度快速上涨时提醒你"
+        )
+        self._watch_btn.clicked.connect(self._toggle_watch)
+        self._refresh_watch_button()
+        buttons.addWidget(self._watch_btn)
         buttons.addStretch(1)
         video_btn = QPushButton("🎬 生成视频")
         video_btn.setObjectName("GhostButton")
@@ -282,6 +305,174 @@ class DetailDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         buttons.addWidget(close_btn)
         root.addLayout(buttons)
+
+    # ------------------------------------------------------------------ 追踪区块
+    def _build_trend_section(self) -> QWidget | None:
+        tracker = getattr(self.ctx, "tracking", None)
+        if tracker is None:
+            return None
+        trend = tracker.trend_for_event(self.news_event, create=False)
+        panel = QFrame()
+        panel.setObjectName("Panel")
+        outer = QVBoxLayout(panel)
+        outer.setContentsMargins(18, 11, 18, 12)
+        outer.setSpacing(7)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        title = QLabel("热度趋势")
+        title.setObjectName("SectionTitle")
+        head.addWidget(title)
+        hint = QLabel("每轮抓取自动记录事件综合热度，判断正在升温还是降温")
+        hint.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 11px;")
+        head.addWidget(hint)
+        head.addStretch(1)
+        outer.addLayout(head)
+
+        snapshot_count = int((trend or {}).get("snapshot_count") or 0)
+        if not trend or snapshot_count <= 0:
+            empty = QLabel("还没有历史快照。完成下一轮刷新后，这里会出现趋势线和升降判断。")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px;")
+            outer.addWidget(empty)
+            return panel
+
+        state = str(trend.get("state") or "new")
+        color_map = {
+            "surge": "#FF8A4C", "rising": "#FFB25C", "cooling": "#6FA6FF",
+            "steady": "#7E8CA6", "new": "#7E8CA6",
+        }
+        color = color_map.get(state, "#4D8DFF")
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        body.addWidget(Sparkline(trend.get("points") or [], color, width=220, height=46))
+
+        right = QVBoxLayout()
+        right.setSpacing(2)
+        state_lab = QLabel(str(trend.get("label") or "—"))
+        state_lab.setStyleSheet(f"color: {color}; font-size: 16px; font-weight: 800;")
+        right.addWidget(state_lab)
+        latest = float(trend.get("latest") or 0.0)
+        peak = float(trend.get("peak") or 0.0)
+        if snapshot_count >= 2:
+            pct = float(trend.get("delta_pct") or 0.0)
+            note_text = f"最新 {latest:.1f} · 峰值 {peak:.1f} · 较上次 {pct:+.1f}% · 已记录 {snapshot_count} 次"
+        else:
+            note_text = f"最新 {latest:.1f} · 已记录首个快照，下一轮刷新后生成曲线"
+        note = QLabel(note_text)
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 12px;")
+        right.addWidget(note)
+        body.addLayout(right, 1)
+        outer.addLayout(body)
+        return panel
+
+    def _build_timeline_section(self) -> QWidget:
+        tracker = getattr(self.ctx, "tracking", None)
+        timeline = tracker.timeline_for(self.news_event) if tracker is not None else build_timeline(self.news_event)
+        wrap = QWidget()
+        wrap.setStyleSheet("background: transparent;")
+        v = QVBoxLayout(wrap)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        title = QLabel("事件时间线")
+        title.setObjectName("SectionTitle")
+        head.addWidget(title)
+        total = len(timeline.entries)
+        if total > 1:
+            span = timeline.duration_hours
+            span_text = f"{max(1, int(round(span * 60)))} 分钟" if span < 1 else f"{span:.1f} 小时"
+            meta_text = f"共 {total} 条报道 · 时间跨度 {span_text} · 首发 → 扩散 → 峰值 → 最新进展"
+        else:
+            meta_text = "同事件仅 1 条报道；多平台跟进后会自动扩展时间线"
+        meta = QLabel(meta_text)
+        meta.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 11px;")
+        head.addWidget(meta)
+        head.addStretch(1)
+        v.addLayout(head)
+
+        stage_styles = {
+            "首发": ("#FFD166", "#3A2C0E", "#6E541F"),
+            "扩散": ("#9CC8FF", "#172B4A", "#2B4B7A"),
+            "峰值": ("#FFBC6E", "#4B2C0F", "#80501F"),
+            "峰值 · 最新进展": ("#FFD9A0", "#4A2414", "#8A4A24"),
+            "最新进展": ("#8CE9C2", "#0F3026", "#1F5C47"),
+        }
+        for entry in timeline.entries:
+            frame = QFrame()
+            frame.setObjectName("PlatformRow")
+            row = QHBoxLayout(frame)
+            row.setContentsMargins(10, 6, 8, 6)
+            row.setSpacing(7)
+            when = datetime.fromtimestamp(entry.time).strftime("%m-%d %H:%M") if entry.time > 0 else "--"
+            time_lab = QLabel(when)
+            time_lab.setFixedWidth(80)
+            time_lab.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 11px; background: transparent;")
+            row.addWidget(time_lab)
+
+            fg, bg, border = stage_styles.get(entry.stage, ("#B8C4DA", "#243044", "#33425E"))
+            row.addWidget(make_chip(entry.stage, fg, bg, border=border, size=10, weight=700, padding="1px 7px", radius=7))
+
+            src_lab = QLabel()
+            src_lab.setToolTip(entry.source_name)
+            src_lab.setFixedWidth(90)
+            src_text = src_lab.fontMetrics().elidedText(entry.source_name, Qt.TextElideMode.ElideRight, 88)
+            src_lab.setText(src_text)
+            src_lab.setStyleSheet("color: #9CC2FF; font-size: 12px; background: transparent;")
+            row.addWidget(src_lab)
+
+            t_lab = QLabel(entry.title)
+            t_lab.setWordWrap(True)
+            t_lab.setTextFormat(Qt.TextFormat.PlainText)
+            t_lab.setStyleSheet("color: #D5DDEC; font-size: 12px; background: transparent;")
+            t_lab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            row.addWidget(t_lab, 1)
+
+            sc = QLabel(f"{entry.score:.0f} 分")
+            sc.setStyleSheet("color: #E8C27A; font-size: 11px; font-weight: 600; background: transparent;")
+            row.addWidget(sc)
+            if entry.url:
+                open_btn = QPushButton("原文 ↗")
+                open_btn.setObjectName("LinkButton")
+                open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                open_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                open_btn.setFixedHeight(24)
+                open_btn.setStyleSheet("padding: 0px 4px; font-size: 12px; background: transparent;")
+                open_btn.clicked.connect(lambda _checked=False, url=entry.url: QDesktopServices.openUrl(QUrl(url)))
+                row.addWidget(open_btn)
+            v.addWidget(frame)
+        return wrap
+
+    def _refresh_watch_button(self) -> None:
+        tracker = getattr(self.ctx, "tracking", None)
+        if tracker is None:
+            self._watch_btn.setEnabled(False)
+            self._watch_btn.setText("☆ 关注事件")
+            return
+        if self._track_id is None:
+            self._track_id = tracker.track_id_for_event(self.news_event, create=False)
+        self._watching = tracker.is_watching_event(self._track_id)
+        if self._watching:
+            self._watch_btn.setText("★ 已关注 · 点击取消")
+            self._watch_btn.setStyleSheet("color: #FFD08A; border-color: #80501F; background: #2A1B0E;")
+        else:
+            self._watch_btn.setText("☆ 关注事件")
+            self._watch_btn.setStyleSheet("")
+
+    def _toggle_watch(self) -> None:
+        tracker = getattr(self.ctx, "tracking", None)
+        if tracker is None:
+            return
+        if self._track_id is None:
+            self._track_id = tracker.track_id_for_event(self.news_event, create=True)
+        if not self._track_id:
+            return
+        self._watching = tracker.toggle_event_watch(self._track_id, self.news_event.title)
+        self.watch_changed = True
+        self._refresh_watch_button()
 
     def _open_url(self) -> None:
         if self.news_event.url:

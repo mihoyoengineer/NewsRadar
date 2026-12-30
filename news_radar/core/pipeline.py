@@ -40,6 +40,7 @@ class CycleReport:
     scored_count: int = 0
     levels: dict = field(default_factory=dict)
     categories: dict = field(default_factory=dict)
+    alerts: list = field(default_factory=list)
 
     @property
     def duration_s(self) -> float:
@@ -200,6 +201,15 @@ class NewsPipeline:
         scored_count, levels, categories = self.recluster_and_score(now)
         ctx.repo.purge(now - int(settings.get("retention_days", 7)) * 86400)
 
+        # 记录事件热度快照，并评估关注规则（进入 Top N / 跨平台扩散 / 快速升温等）
+        alerts: list[dict] = []
+        tracker = getattr(ctx, "tracking", None)
+        if tracker is not None:
+            try:
+                alerts = tracker.snapshot_from_repo(now=now)
+            except Exception:  # noqa: BLE001 追踪失败不影响抓取主流程
+                log.exception("记录事件追踪快照失败")
+
         finished = time.time()
         report = CycleReport(
             started_at=started,
@@ -212,11 +222,12 @@ class NewsPipeline:
             scored_count=scored_count,
             levels=levels,
             categories=categories,
+            alerts=alerts,
         )
         log.info(
-            "抓取完成：%d/%d 个源成功，收到 %d 条，新增 %d 条，评分 %d 条，耗时 %.1fs",
+            "抓取完成：%d/%d 个源成功，收到 %d 条，新增 %d 条，评分 %d 条，新提醒 %d 条，耗时 %.1fs",
             report.ok_count, len(report.source_results), report.total_received,
-            report.new_count, report.scored_count, report.duration_s,
+            report.new_count, report.scored_count, len(alerts), report.duration_s,
         )
         return report
 

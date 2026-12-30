@@ -126,6 +126,7 @@ class SettingsDialog(QDialog):
         self.tabs.setObjectName("SettingsTabs")
         self.tabs.addTab(self._build_general_tab(), "常规与评分")
         self.tabs.addTab(self._build_sources_tab(), "新闻源")
+        self.tabs.addTab(self._build_tracking_tab(), "追踪与提醒")
         self.tabs.addTab(self._build_video_tab(), "视频工坊")
         root.addWidget(self.tabs, 1)
 
@@ -271,6 +272,94 @@ class SettingsDialog(QDialog):
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px;")
         layout.addWidget(tip)
+        layout.addStretch(1)
+
+        scroll.setWidget(content)
+        return scroll
+
+    # ------------------------------ Tab 追踪与提醒
+    def _build_tracking_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+
+        intro = QLabel(
+            "每轮抓取完成后，应用会为综合榜前列的事件记录一条热度快照，用于识别“正在升温 / 新晋上榜”，"
+            "并按下方规则给关注的事件、关键词或板块生成提醒。"
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet(f"color: {COLORS['text_dim']}; font-size: 12px;")
+        layout.addWidget(intro)
+
+        self.chk_tracking_enabled = QCheckBox("启用关注与提醒（关闭后仍会记录热度快照，但不再生成新提醒）")
+        self.chk_tracking_enabled.setStyleSheet(f"color: {COLORS['text']}; font-weight: 600;")
+        layout.addWidget(self.chk_tracking_enabled)
+        self.chk_tracking_desktop = QCheckBox("同时弹出系统托盘桌面通知（需要操作系统支持托盘图标）")
+        self.chk_tracking_desktop.setStyleSheet(f"color: {COLORS['text_dim']};")
+        layout.addWidget(self.chk_tracking_desktop)
+        self.chk_tracking_enabled.toggled.connect(self.chk_tracking_desktop.setEnabled)
+
+        sec = QLabel("触发条件")
+        sec.setObjectName("SectionTitle")
+        layout.addWidget(sec)
+
+        panel = QFrame()
+        panel.setObjectName("Panel")
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(16, 12, 16, 12)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(10)
+
+        self.spin_track_top_n = QSpinBox()
+        self.spin_track_top_n.setRange(3, 30)
+        self.spin_track_top_n.setSuffix(" 名")
+        self.spin_track_top_n.setFixedWidth(130)
+        self.spin_track_jump = QDoubleSpinBox()
+        self.spin_track_jump.setRange(1.0, 30.0)
+        self.spin_track_jump.setDecimals(1)
+        self.spin_track_jump.setSingleStep(0.5)
+        self.spin_track_jump.setSuffix(" 分")
+        self.spin_track_jump.setFixedWidth(130)
+        self.spin_track_spread = QSpinBox()
+        self.spin_track_spread.setRange(2, 10)
+        self.spin_track_spread.setSuffix(" 个平台")
+        self.spin_track_spread.setFixedWidth(130)
+        self.spin_track_rank_jump = QSpinBox()
+        self.spin_track_rank_jump.setRange(1, 30)
+        self.spin_track_rank_jump.setSuffix(" 位")
+        self.spin_track_rank_jump.setFixedWidth(130)
+
+        rows = [
+            ("全站 TOP N 提醒", self.spin_track_top_n, "关注的事件进入综合榜前 N 名，或关键词/板块关联的新事件进入前 N 名时提醒"),
+            ("热度快速上涨", self.spin_track_jump, "关注事件本轮综合热度比上一轮上涨达到该分值即提醒"),
+            ("跨平台扩散", self.spin_track_spread, "关注事件的报道平台数增加到该数量（且比上一轮更多）时提醒"),
+            ("排名快速上升", self.spin_track_rank_jump, "关注事件一轮内排名提升达到该名次时提醒"),
+        ]
+        for i, (label, widget, tip) in enumerate(rows):
+            lab = QLabel(label)
+            lab.setStyleSheet(f"color: {COLORS['text_dim']};")
+            lab.setToolTip(tip)
+            widget.setToolTip(tip)
+            grid.addWidget(lab, i, 0)
+            grid.addWidget(widget, i, 1)
+            note = QLabel(tip)
+            note.setWordWrap(True)
+            note.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px;")
+            grid.addWidget(note, i, 2)
+        grid.setColumnStretch(2, 1)
+        layout.addWidget(panel)
+
+        tips = QLabel(
+            "说明：提醒会在主窗口顶部横幅、“追踪”页提醒中心显示，并在导航栏显示未读数；"
+            "点开“追踪”页后未读提醒自动标记为已读。同一事件同一分钟内不会重复提醒。"
+        )
+        tips.setWordWrap(True)
+        tips.setStyleSheet(f"color: {COLORS['text_faint']}; font-size: 12px;")
+        layout.addWidget(tips)
         layout.addStretch(1)
 
         scroll.setWidget(content)
@@ -977,6 +1066,17 @@ class SettingsDialog(QDialog):
         self.spin_breaking.setValue(int(th["breaking"]))
         self._update_weight_labels()
 
+        tr = s.get("tracking") or DEFAULT_SETTINGS["tracking"]
+        tr = {**DEFAULT_SETTINGS["tracking"], **(tr if isinstance(tr, dict) else {})}
+        enabled = bool(tr.get("notifications", True))
+        self.chk_tracking_enabled.setChecked(enabled)
+        self.chk_tracking_desktop.setChecked(bool(tr.get("desktop_notifications", True)))
+        self.chk_tracking_desktop.setEnabled(enabled)
+        self.spin_track_top_n.setValue(int(tr.get("top_n", 10)))
+        self.spin_track_jump.setValue(float(tr.get("score_jump", 6.0)))
+        self.spin_track_spread.setValue(int(tr.get("platform_spread", 3)))
+        self.spin_track_rank_jump.setValue(int(tr.get("rank_jump", 4)))
+
         v = s.get("video") or DEFAULT_SETTINGS["video"]
         llm = v.get("llm") or DEFAULT_SETTINGS["video"]["llm"]
         self.chk_llm_enabled.setChecked(bool(llm.get("enabled", False)))
@@ -1022,6 +1122,14 @@ class SettingsDialog(QDialog):
         self.spin_notable.setValue(int(d["thresholds"]["notable"]))
         self.spin_hot.setValue(int(d["thresholds"]["hot"]))
         self.spin_breaking.setValue(int(d["thresholds"]["breaking"]))
+        tr = d["tracking"]
+        self.chk_tracking_enabled.setChecked(bool(tr["notifications"]))
+        self.chk_tracking_desktop.setChecked(bool(tr["desktop_notifications"]))
+        self.chk_tracking_desktop.setEnabled(bool(tr["notifications"]))
+        self.spin_track_top_n.setValue(int(tr["top_n"]))
+        self.spin_track_jump.setValue(float(tr["score_jump"]))
+        self.spin_track_spread.setValue(int(tr["platform_spread"]))
+        self.spin_track_rank_jump.setValue(int(tr["rank_jump"]))
         self._update_weight_labels()
 
     # ------------------------------------------------------------------ 保存
@@ -1053,6 +1161,17 @@ class SettingsDialog(QDialog):
         if sum(s.data["weights"].values()) <= 0:
             s.data["weights"] = dict(DEFAULT_SETTINGS["weights"])
         s.data["thresholds"] = {"notable": notable, "hot": hot, "breaking": breaking}
+
+        old_tracking = dict(s.data.get("tracking") or {})
+        old_tracking.update({
+            "notifications": bool(self.chk_tracking_enabled.isChecked()),
+            "desktop_notifications": bool(self.chk_tracking_desktop.isChecked()),
+            "top_n": int(self.spin_track_top_n.value()),
+            "score_jump": float(self.spin_track_jump.value()),
+            "platform_spread": int(self.spin_track_spread.value()),
+            "rank_jump": int(self.spin_track_rank_jump.value()),
+        })
+        s.data["tracking"] = old_tracking
 
         old_video = dict(s.data.get("video") or {})
         voice_text = self.video_voice.currentText().strip()

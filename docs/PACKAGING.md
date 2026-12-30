@@ -86,15 +86,15 @@ dist/
 │   ├── NewsRadar.exe
 │   └── _internal/                              # Python 运行时、PySide6、sherpa_onnx、ffmpeg、config 模板
 └── release/
-    ├── NewsRadar-Setup-0.5.1-win64.exe         # Inno Setup 安装包
-    ├── NewsRadar-0.5.1-win64-portable.zip      # 便携版
+    ├── NewsRadar-Setup-0.6.0-win64.exe         # Inno Setup 安装包
+    ├── NewsRadar-0.6.0-win64-portable.zip      # 便携版
     └── SHA256SUMS.txt
 ```
 
 便携版解压后的目录结构：
 
 ```text
-NewsRadar-0.5.1-portable/
+NewsRadar-0.6.0-portable/
 ├── NewsRadar.exe
 ├── portable.flag              # 启用便携模式：数据写在本目录
 ├── 使用说明.txt
@@ -132,16 +132,16 @@ NewsRadar-0.5.1-portable/
 # 2. 在项目根目录初始化并推送源码（当前工作区已完成 init / commit / tag，直接执行第 3 步即可）
 git init -b main
 git add .
-git commit -m "Release NewsRadar v0.5.1"
+git commit -m "Release NewsRadar v0.6.0"
 git remote add origin https://github.com/<你的用户名>/<仓库名>.git
 git push -u origin main
 
 # 3. 打标签并推送，触发自动构建与 Release
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
-当前工作区已准备好本地 `main` 分支与 `v0.5.1` 标签，也可以用脚本一键推送（自动推送 `main` 与全部 `v*` 标签）：
+当前工作区已准备好本地 `main` 分支与 `v0.6.0` 标签，也可以用脚本一键推送（自动推送 `main` 与全部 `v*` 标签）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\publish_github.ps1 `
@@ -163,7 +163,7 @@ powershell -ExecutionPolicy Bypass -File tools\publish_github.ps1 `
 
 1. 本地运行 `tools\build_windows.ps1`；
 2. 打开 GitHub 仓库 → Releases → Draft a new release；
-3. 选择/新建标签 `v0.5.1`，标题填 `热点雷达 NewsRadar v0.5.1`，正文复制 `docs/releases/v0.5.1.md`；
+3. 选择/新建标签 `v0.6.0`，标题填 `热点雷达 NewsRadar v0.6.0`，正文复制 `docs/releases/v0.6.0.md`；
 4. 上传 `dist/release/` 下的安装包、便携版 zip 与 `SHA256SUMS.txt`，发布。
 
 ### 版本升级清单
@@ -172,7 +172,7 @@ powershell -ExecutionPolicy Bypass -File tools\publish_github.ps1 `
 2. 同步 `packaging/version_info.txt` 的 `filevers` / `FileVersion` / `ProductVersion`；
 3. 新增 `docs/releases/v<新版本>.md` 发布说明；
 4. 更新 `README.md` 与 `THIRD_PARTY_NOTICES.md`（如依赖版本变化）；
-5. 提交后打新标签（如 `v0.5.2`）并推送。
+5. 提交后打新标签（如 `v0.6.1`）并推送。
 
 ## 五、签名、安全与体积说明
 

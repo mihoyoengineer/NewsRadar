@@ -29,6 +29,14 @@ DEFAULT_SETTINGS: dict = {
     },
     "thresholds": {"notable": 54, "hot": 66, "breaking": 80},
     "window": {"width": 1200, "height": 840},
+    "tracking": {
+        "notifications": True,          # 关注与提醒总开关
+        "desktop_notifications": True,  # 系统托盘桌面通知
+        "top_n": 10,                    # “进入全站 TOP N”提醒
+        "score_jump": 6.0,              # 综合热度单轮上涨多少分算“快速上涨”
+        "platform_spread": 3,           # 报道平台达到多少个算“跨平台扩散”
+        "rank_jump": 4,                 # 排名一次提升多少位算“快速上升”
+    },
     "video": {
         "orientation": "vertical",       # vertical 9:16 | horizontal 16:9
         "fps": 30,
@@ -160,6 +168,29 @@ class Settings:
             llm["timeout"] = 60.0
         video["llm"] = llm
         d["video"] = video
+
+        # 事件追踪与提醒参数
+        tracking = d.get("tracking") if isinstance(d.get("tracking"), dict) else {}
+        tracking = _deep_merge(DEFAULT_SETTINGS["tracking"], tracking)
+        tracking["notifications"] = bool(tracking.get("notifications", True))
+        tracking["desktop_notifications"] = bool(tracking.get("desktop_notifications", True))
+        try:
+            tracking["top_n"] = max(3, min(30, int(tracking.get("top_n") or 10)))
+        except (TypeError, ValueError):
+            tracking["top_n"] = 10
+        try:
+            tracking["score_jump"] = max(1.0, min(30.0, float(tracking.get("score_jump") or 6.0)))
+        except (TypeError, ValueError):
+            tracking["score_jump"] = 6.0
+        try:
+            tracking["platform_spread"] = max(2, min(10, int(tracking.get("platform_spread") or 3)))
+        except (TypeError, ValueError):
+            tracking["platform_spread"] = 3
+        try:
+            tracking["rank_jump"] = max(1, min(30, int(tracking.get("rank_jump") or 4)))
+        except (TypeError, ValueError):
+            tracking["rank_jump"] = 4
+        d["tracking"] = tracking
 
     # ------------------------------------------------------------------ shortcuts
     @property

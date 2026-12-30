@@ -1,7 +1,8 @@
-"""主窗口：头部（搜索 / 刷新 / 添加订阅 / 设置）、四个页面（头版 / 资讯流 / 日报 / 订阅源）、底部状态栏。"""
+"""主窗口：头部（搜索 / 刷新 / 添加订阅 / 设置）、页面（头版 / 资讯流 / 日报 / 追踪 / 订阅源）、底部状态栏。"""
 from __future__ import annotations
 
 import logging
+import os
 import time
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +38,7 @@ from .report_view import ReportView
 from .settings_dialog import SettingsDialog
 from .sources_page import SourcesPage
 from .theme import COLORS, make_app_icon
+from .tracking_view import TrackingView
 from .widgets import PillButton, StyledComboBox
 
 log = logging.getLogger(__name__)
@@ -43,8 +46,8 @@ log = logging.getLogger(__name__)
 ALL_CATEGORY = "全部"
 LEVEL_FILTERS = [("全部", -1), ("爆点", 3), ("热点+", 2), ("关注+", 1)]
 SORT_OPTIONS = [("综合热度", "score"), ("最新发布", "time"), ("点击/热度值", "views")]
-NAV_TABS = [("头版", "front"), ("资讯流", "feed"), ("日报", "report"), ("订阅源", "sources")]
-PAGE_FRONT, PAGE_FEED, PAGE_REPORT, PAGE_SOURCES = 0, 1, 2, 3
+NAV_TABS = [("头版", "front"), ("资讯流", "feed"), ("日报", "report"), ("追踪", "track"), ("订阅源", "sources")]
+PAGE_FRONT, PAGE_FEED, PAGE_REPORT, PAGE_TRACK, PAGE_SOURCES = 0, 1, 2, 3, 4
 
 
 class MainWindow(QMainWindow):
@@ -63,6 +66,10 @@ class MainWindow(QMainWindow):
         self._busy = False
         self._auto_fetch = auto_fetch
         self._last_report = None
+        self._tray: QSystemTrayIcon | None = None
+        self._pending_alerts: list[dict] = []
+        self._front_trend_map: dict[str, dict] = {}
+        self._front_new_keys: list[str] = []
 
         self.setWindowTitle(f"{APP_NAME} · 头版与实时热点聚合")
         self.setWindowIcon(make_app_icon(64))
@@ -84,6 +91,9 @@ class MainWindow(QMainWindow):
         self.scheduler.cycle_finished.connect(self._on_cycle_finished)
         self.scheduler.cycle_failed.connect(self._on_cycle_failed)
         self.scheduler.countdown.connect(self._on_countdown)
+
+        self._init_tray()
+        self._update_nav_badges()
 
         if auto_fetch:
             self.scheduler.start()
@@ -108,6 +118,7 @@ class MainWindow(QMainWindow):
         self._progress.setFixedHeight(3)
         self._progress.setVisible(False)
         root.addWidget(self._progress)
+        root.addWidget(self._build_alert_banner())
 
         self._stack = QStackedWidget()
         self._front_page = FrontPageView()
@@ -117,6 +128,8 @@ class MainWindow(QMainWindow):
         self._front_page.goto_feed_requested.connect(lambda: self._switch_page(PAGE_FEED))
         self._feed_page = self._build_feed_page()
         self._report_view = ReportView(self.ctx)
+        self._tracking_view = TrackingView(self.ctx)
+        self._tracking_view.event_clicked.connect(self._open_detail)
         self._sources_page = SourcesPage(self.ctx)
         self._sources_page.sources_changed.connect(self._on_sources_changed)
         self._sources_page.add_url_requested.connect(lambda: self._open_add_source(0))
@@ -124,6 +137,7 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._front_page)
         self._stack.addWidget(self._feed_page)
         self._stack.addWidget(self._report_view)
+        self._stack.addWidget(self._tracking_view)
         self._stack.addWidget(self._sources_page)
         root.addWidget(self._stack, 1)
 
@@ -134,6 +148,100 @@ class MainWindow(QMainWindow):
         shortcut_refresh.activated.connect(self._on_refresh_clicked)
         shortcut_search = QShortcut(QKeySequence("Ctrl+F"), self)
         shortcut_search.activated.connect(self._search.setFocus)
+
+    # ------------------------------ 提醒横幅与托盘
+    def _build_alert_banner(self) -> QFrame:
+        banner = QFrame()
+        banner.setObjectName("AlertBanner")
+        banner.setVisible(False)
+        h = QHBoxLayout(banner)
+        h.setContentsMargins(28, 6, 28, 6)
+        h.setSpacing(10)
+        mark = QLabel("◉")
+        mark.setStyleSheet("color: #FFB25C; font-size: 13px; background: transparent;")
+        h.addWidget(mark)
+        self._alert_label = QLabel("")
+        self._alert_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._alert_label.setStyleSheet("color: #FFE0B8; font-size: 12px; font-weight: 600; background: transparent;")
+        self._alert_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        h.addWidget(self._alert_label, 1)
+        view_btn = QPushButton("查看提醒")
+        view_btn.setObjectName("PrimaryButton")
+        view_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        view_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        view_btn.setFixedHeight(25)
+        view_btn.setStyleSheet("padding: 0px 12px; font-size: 12px;")
+        view_btn.clicked.connect(lambda: self._switch_page(PAGE_TRACK))
+        h.addWidget(view_btn)
+        close_btn = QPushButton("×")
+        close_btn.setObjectName("GhostButton")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        close_btn.setFixedSize(25, 25)
+        close_btn.setToolTip("收起提醒横幅（可在「追踪」页查看提醒）")
+        close_btn.setStyleSheet("padding: 0px; font-size: 14px;")
+        close_btn.clicked.connect(lambda: self._alert_banner.setVisible(False))
+        h.addWidget(close_btn)
+        self._alert_banner = banner
+        return banner
+
+    def _init_tray(self) -> None:
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            return
+        try:
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                return
+            tray = QSystemTrayIcon(make_app_icon(64), self)
+            tray.setToolTip("热点雷达 NewsRadar")
+            tray.messageClicked.connect(lambda: self._switch_page(PAGE_TRACK))
+            tray.show()
+            self._tray = tray
+        except Exception:  # noqa: BLE001
+            log.exception("初始化系统托盘失败")
+            self._tray = None
+
+    def _update_nav_badges(self) -> None:
+        try:
+            unread = self.ctx.repo.count_unread_alerts()
+        except Exception:  # noqa: BLE001
+            unread = 0
+        btn = self._nav_buttons.get("track")
+        if btn is not None:
+            btn.setText(f"追踪 ●{unread}" if unread else "追踪")
+        if unread <= 0:
+            self._pending_alerts = []
+            if hasattr(self, "_alert_banner"):
+                self._alert_banner.setVisible(False)
+
+    def _handle_alerts(self, alerts: list[dict]) -> None:
+        if not alerts:
+            self._update_nav_badges()
+            return
+        self._pending_alerts = list(alerts)
+        first = alerts[0]
+        title = str(first.get("title") or "")
+        if len(title) > 42:
+            title = title[:42] + "…"
+        detail = str(first.get("detail") or "")
+        if len(detail) > 56:
+            detail = detail[:56] + "…"
+        self._alert_label.setText(
+            f"关注提醒 · 新增 {len(alerts)} 条：{title}" + (f"　—　{detail}" if detail else "")
+        )
+        self._alert_banner.setVisible(True)
+        self._update_nav_badges()
+        cfg = self.ctx.settings.get("tracking", {}) or {}
+        if self._tray is not None and cfg.get("desktop_notifications", True):
+            try:
+                for alert in alerts[:3]:
+                    self._tray.showMessage(
+                        "热点雷达 · 关注提醒",
+                        f"{alert.get('rule', '')}｜{alert.get('title', '')}\n{alert.get('detail', '')}",
+                        QSystemTrayIcon.MessageIcon.Information,
+                        7000,
+                    )
+            except Exception:  # noqa: BLE001
+                log.exception("显示托盘提醒失败")
 
     # ------------------------------ 头部
     def _build_header(self) -> QWidget:
@@ -370,11 +478,22 @@ class MainWindow(QMainWindow):
             log.exception("读取数据库失败")
             self._all_items = []
         self._all_events = group_events(self._all_items)
-        self._front_page.set_events(self._all_events)
+        tracker = getattr(ctx, "tracking", None)
+        if tracker is not None:
+            try:
+                self._front_trend_map, self._front_new_keys = tracker.front_trend_data(self._all_events)
+            except Exception:  # noqa: BLE001
+                log.exception("计算事件趋势失败")
+                self._front_trend_map, self._front_new_keys = {}, []
+        else:
+            self._front_trend_map, self._front_new_keys = {}, []
+        self._front_page.set_events(self._all_events, self._front_trend_map, self._front_new_keys)
         self._update_category_tabs()
         self._apply_filters(reset_page=not keep_shown)
         if self._stack.currentIndex() == PAGE_REPORT:
             self._report_view.reload()
+        elif self._stack.currentIndex() == PAGE_TRACK:
+            self._tracking_view.reload(self._all_events, mark_read=False)
         elif self._stack.currentIndex() == PAGE_SOURCES:
             self._sources_page.refresh()
 
@@ -537,6 +656,9 @@ class MainWindow(QMainWindow):
             self._nav_buttons[key].setChecked(i == index)
         if index == PAGE_REPORT:
             self._report_view.reload()
+        elif index == PAGE_TRACK:
+            self._tracking_view.reload(self._all_events, mark_read=True)
+            self._update_nav_badges()
         elif index == PAGE_SOURCES:
             self._sources_page.refresh()
 
@@ -565,7 +687,11 @@ class MainWindow(QMainWindow):
         ev = next((e for e in self._all_events if e.key == event_key), None)
         if ev is None:
             return
-        DetailDialog(ev, self.ctx, self).exec()
+        dlg = DetailDialog(ev, self.ctx, self)
+        dlg.exec()
+        if dlg.watch_changed:
+            self.reload(keep_shown=True)
+            self._update_nav_badges()
 
     @staticmethod
     def _open_url(url: str) -> None:
@@ -644,6 +770,12 @@ class MainWindow(QMainWindow):
         self.reload(keep_shown=False)
         self._update_footer_stats()
         self._refresh_countdown()
+        alerts = list(getattr(report, "alerts", []) or [])
+        if alerts:
+            self._status_label.setText(
+                f"更新完成 · 新增 {report.new_count} 条 · 新提醒 {len(alerts)} 条 · {format_clock(report.finished_at)}"
+            )
+        self._handle_alerts(alerts)
 
     def _on_cycle_failed(self, message: str) -> None:
         self._busy = False

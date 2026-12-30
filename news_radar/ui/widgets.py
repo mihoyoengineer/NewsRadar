@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -175,6 +175,71 @@ class ScoreBar(QWidget):
             painter.setBrush(self._color)
             fill_w = max(w, rect.height())
             painter.drawRoundedRect(0, 0, fill_w, rect.height(), radius, radius)
+        painter.end()
+
+
+class Sparkline(QWidget):
+    """事件热度迷你趋势线（只画折线与浅色面积，不画坐标轴）。"""
+
+    def __init__(self, points: list[float] | None = None, color: str = "#4D8DFF",
+                 width: int = 128, height: int = 38, parent=None):
+        super().__init__(parent)
+        self._points = [float(p) for p in (points or [])]
+        self._color = QColor(color)
+        self.setFixedSize(width, height)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def set_points(self, points: list[float] | None, color: str | None = None) -> None:
+        self._points = [float(p) for p in (points or [])]
+        if color:
+            self._color = QColor(color)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self.rect().adjusted(3, 4, -3, -4)
+        w, h = max(1, rect.width()), max(1, rect.height())
+        painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        painter.drawLine(rect.left(), rect.bottom(), rect.right(), rect.bottom())
+        n = len(self._points)
+        if n == 0:
+            painter.end()
+            return
+        if n == 1:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self._color)
+            painter.drawEllipse(QPointF(rect.center().x(), rect.center().y()), 3.0, 3.0)
+            painter.end()
+            return
+
+        mn, mx = min(self._points), max(self._points)
+        span = mx - mn
+        if span < 0.05:
+            span = 1.0
+            mn = mn - 0.5
+        coords = []
+        for i, val in enumerate(self._points):
+            x = rect.left() + rect.width() * i / (n - 1)
+            y = rect.bottom() - rect.height() * (val - mn) / span
+            coords.append(QPointF(x, y))
+
+        fill_color = QColor(self._color)
+        fill_color.setAlpha(42)
+        poly = QPolygonF(coords + [QPointF(rect.right(), rect.bottom()), QPointF(rect.left(), rect.bottom())])
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill_color)
+        painter.drawPolygon(poly)
+
+        pen = QPen(self._color, 2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        for a, b in zip(coords, coords[1:]):
+            painter.drawLine(a, b)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._color)
+        painter.drawEllipse(coords[-1], 2.8, 2.8)
         painter.end()
 
 
